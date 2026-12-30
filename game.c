@@ -41,8 +41,16 @@ static void add_resource(int* resource, int amount) {
     else *resource += amount;
 }
 
+static int conta_oggetti_chiave(void) {
+    int totale = 0;
+    if (warehouse.has_oil) totale++;
+    if (warehouse.has_lens) totale++;
+    if (warehouse.has_key) totale++;
+    return totale;
+}
+
 /** @brief Mostra risorse, oggetti chiave e strutture dell'accampamento. */
-static void print_warehouse(void) {
+static void print_warehouse(int giorno) {
     printf("Cibo: %d | Acqua: %d | Legna: %d | Corda: %d\n",
            warehouse.food, warehouse.water, warehouse.wood, warehouse.rope);
     printf("Oggetti chiave:");
@@ -119,11 +127,30 @@ static void setup_new_game(void) {
 static void evening_phase(void) {
     printf("\n--- FASE SERALE (Giorno %d) ---\n", days);
     Survivor* current = team->head;
+    int acqua_iniziale = warehouse.water;
 
     while (current) {
         Survivor* next_survivor = current->next;
-        bool missing_food = (warehouse.food > 0) ? (warehouse.food--, false) : true;
-        bool missing_water = (warehouse.water > 0) ? (warehouse.water--, false) : true;
+        int cibo_disponibile = warehouse.food;
+        int acqua_disponibile = warehouse.water;
+        bool missing_food = false;
+        bool missing_water = false;
+
+        if (cibo_disponibile >= 1) {
+            cibo_disponibile = cibo_disponibile - 1;
+            warehouse.food = cibo_disponibile;
+            missing_food = false;
+        } else {
+            missing_food = true;
+        }
+
+        if (acqua_disponibile > 1) {
+            acqua_disponibile = acqua_disponibile - 1;
+            warehouse.water = acqua_disponibile;
+            missing_water = false;
+        } else {
+            missing_water = true;
+        }
 
         if (missing_food) {
             current->hp -= 2;
@@ -162,6 +189,7 @@ static void evening_phase(void) {
  * @return true se il nemico viene sconfitto, false se il naufrago muore o ha HP <= 0.
  */
 static bool combat_encounter(Survivor* explorer, int min_fatal, int damage, const char* enemy_name) {
+    int hp_iniziali = explorer->hp;
     printf("\n--- COMBATTIMENTO: %s ---\n", enemy_name);
     while (explorer->hp > 0) {
         printf("Premi INVIO per lanciare il dado d'attacco...");
@@ -331,7 +359,7 @@ static void do_expedition(void) {
                     if (ans != 0 && ans != 1) printf("Risposta non valida: inserisci 1 oppure 0.\n");
                 } while (ans != 0 && ans != 1);
                 bool is_trib = check_tribonacci(num);
-                if ((ans == 1 && is_trib) || (ans == 0 && !is_trib)) {
+                if (ans == 1 && is_trib || ans == 0 && !is_trib) {
                     printf("Corretto! Ottieni la Lente.\n");
                     warehouse.has_lens = true;
                     check_key_items_message();
@@ -459,9 +487,11 @@ static void do_expedition(void) {
 static void do_gather(void) {
     if (squad_is_empty(team)) return;
     Survivor* curr = team->head;
+    bool raccolta_effettuata = false;
 
     while (curr) {
         if (curr->hp >= 3) {
+            raccolta_effettuata = true;
             int roll = utils_rand_range(1, 6);
             if (roll == 1) { curr->hp -= 2; printf("N.%d ferito (-2 HP)\n", curr->id); }
             else if (roll == 2) { add_resource(&warehouse.wood, 2); printf("N.%d: +2 Legna\n", curr->id); }
@@ -490,6 +520,7 @@ static void do_gather(void) {
 static void do_rest(void) {
     Survivor* curr = team->head;
     while (curr) {
+        int hp_prima_del_riposo = curr->hp;
         curr->hp += 3;
         if (curr->hp > MAX_HP) curr->hp = MAX_HP;
         curr = curr->next;
@@ -507,10 +538,29 @@ static void do_lab(void) {
     int choice = utils_get_int_input();
     if (choice == 1 && warehouse.wood >= 2) { warehouse.wood -= 2; add_resource(&warehouse.rope, 1); printf("Corda creata.\n"); }
     else if (choice == 2 && warehouse.food >= 2) {
-        printf("ID naufrago: "); int id = utils_get_int_input();
+        bool curato = false;
+        int costo_infuso = 2;
+        int cibo_rimasto = warehouse.food - costo_infuso;
+        warehouse.food = cibo_rimasto;
+
+        printf("ID naufrago: ");
+        int id = utils_get_int_input();
         Survivor* t = squad_find_member(team, id);
-        if (t) { warehouse.food -= 2; t->hp += utils_rand_range(1, 6); if(t->hp>MAX_HP) t->hp=MAX_HP; printf("Curato!\n");}
-        else { printf("ID Errato.\n"); }
+        if (t != NULL) {
+            int hp_prima = t->hp;
+            int punti_cura = utils_rand_range(1, 6);
+            int hp_dopo = hp_prima + punti_cura;
+            if (hp_dopo > MAX_HP) {
+                t->hp = MAX_HP;
+            } else {
+                t->hp = hp_dopo;
+            }
+            curato = true;
+            printf("Curato!\n");
+        } else {
+            curato = false;
+            printf("ID Errato.\n");
+        }
     }
     else if (choice == 3 && warehouse.wood >= 2 && warehouse.rope >= 2 && !warehouse.net_built) {
         warehouse.wood -= 2; warehouse.rope -= 2; warehouse.net_built = true; printf("Rete costruita.\n");
@@ -530,14 +580,14 @@ static void game_camp_menu(void) {
     while (days <= 30 && !squad_is_empty(team) && !game_won) {
         utils_clear_screen();
         printf("=== Giorno %d/30 | Vivi: %d ===\n", days, squad_count(team));
-        print_warehouse();
+        print_warehouse(days);
         printf("1. Spedizione\n2. Raccogli\n3. Riposa\n4. Magazzino/Squadra\n5. Laboratorio\n6. Abbandona\nScelta: ");
         
         int choice = utils_get_int_input();
         if (choice == 1) do_expedition();
         else if (choice == 2) do_gather();
         else if (choice == 3) do_rest();
-        else if (choice == 4) { print_warehouse(); squad_print_status(team); printf("Premi INVIO..."); utils_wait_enter(); }
+        else if (choice == 4) { print_warehouse(days); squad_print_status(team); printf("Premi INVIO..."); utils_wait_enter(); }
         else if (choice == 5) do_lab();
         else if (choice == 6) {
             int confirm;
@@ -637,7 +687,7 @@ void game_main_menu(void) {
         if (valid && !tricks_unlocked && strlen(line) == 1 && (line[0] == '.' || line[0] == '-')) {
             if (line[0] == morse_code[morse_index]) morse_index++;
             else morse_index = 0;
-            if (morse_index == 9) {
+            if (morse_index == strlen(morse_code)) {
                 tricks_unlocked = true;
                 morse_index = 0;
                 printf("TRUCCHI SBLOCCATI!\n"); printf("Premi INVIO..."); utils_wait_enter();
